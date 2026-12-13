@@ -24,6 +24,9 @@
 
 #include <stddef.h>
 #include <dlfcn.h>
+#if defined(__wasi__)
+#include <unistd.h>
+#endif
 
 typedef int (*uv__getentropy_cb)(void *, size_t);
 
@@ -32,7 +35,11 @@ static uv_once_t once = UV_ONCE_INIT;
 
 
 static void uv__random_getentropy_init(void) {
+#if defined(__wasi__)
+  uv__getentropy = getentropy;
+#else
   uv__getentropy = (uv__getentropy_cb) dlsym(RTLD_DEFAULT, "getentropy");
+#endif
 }
 
 

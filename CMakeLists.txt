@@ -221,6 +221,40 @@ if(WIN32)
        src/win/winsock.c)
   list(APPEND uv_test_libraries ws2_32)
   list(APPEND uv_test_sources test/runner-win.c)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "WASI")
+  list(APPEND uv_defines
+       _FILE_OFFSET_BITS=64
+       _LARGEFILE_SOURCE
+       _GNU_SOURCE
+       _WASI_EMULATED_SIGNAL
+       _WASI_EMULATED_PROCESS_CLOCKS)
+  if(UV_WASI_HOST_MODULE)
+    list(APPEND uv_defines UV_WASI_HOST_MODULE="${UV_WASI_HOST_MODULE}")
+  endif()
+  list(APPEND uv_sources
+       src/unix/async.c
+       src/unix/core.c
+       src/unix/dl.c
+       src/unix/fs.c
+       src/unix/loop.c
+       src/unix/no-proctitle.c
+       src/unix/pipe.c
+       src/unix/poll.c
+       src/unix/posix-hrtime.c
+       src/unix/random-getentropy.c
+       src/unix/stream.c
+       src/unix/tcp.c
+       src/unix/thread.c
+       src/unix/udp.c
+       src/unix/wasi.c
+       src/unix/wasi-getaddrinfo.c
+       src/unix/wasi-process.c
+       src/unix/wasi-signal.c
+       src/unix/wasi-syscalls.c
+       src/unix/wasi-tty.c)
+  list(APPEND uv_libraries
+       wasi-emulated-signal
+       wasi-emulated-process-clocks)
 else()
   list(APPEND uv_defines _FILE_OFFSET_BITS=64 _LARGEFILE_SOURCE)
   if(NOT CMAKE_SYSTEM_NAME MATCHES "Android|OS390|QNX")

@@ -33,6 +33,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sched.h>  /* sched_yield() */
+#include <limits.h>
 
 #ifdef __linux__
 #include <sys/eventfd.h>
@@ -130,8 +131,10 @@ void uv__async_close(uv_async_t* handle) {
 
 
 static void uv__async_io(uv_loop_t* loop, uv__io_t* w, unsigned int events) {
+#if !defined(__wasi__)
   char buf[1024];
   ssize_t r;
+#endif
   struct uv__queue queue;
   struct uv__queue* q;
   uv_async_t* h;
@@ -139,6 +142,8 @@ static void uv__async_io(uv_loop_t* loop, uv__io_t* w, unsigned int events) {
 
   assert(w == &loop->async_io_watcher);
 
+  /* On WASI the wake-up is the host's wake flag: nothing to drain. */
+#if !defined(__wasi__)
   for (;;) {
     r = read(w->fd, buf, sizeof(buf));
 
@@ -156,6 +161,7 @@ static void uv__async_io(uv_loop_t* loop, uv__io_t* w, unsigned int events) {
 
     abort();
   }
+#endif
 
   uv__queue_move(&loop->async_handles, &queue);
   while (!uv__queue_empty(&queue)) {
@@ -178,6 +184,45 @@ static void uv__async_io(uv_loop_t* loop, uv__io_t* w, unsigned int events) {
 }
 
 
+#if defined(__wasi__)
+static void uv__async_send(uv_loop_t* loop) {
+  uv__wasi_host_wake();
+}
+
+
+static int uv__async_start(uv_loop_t* loop) {
+  if (loop->async_io_watcher.fd != -1)
+    return 0;
+
+  /* Never polled: wake-ups arrive as WAKE events, and the backend runs the
+   * watcher's callback when an async handle is pending. */
+  uv__io_init(&loop->async_io_watcher, uv__async_io, INT_MAX);
+  return 0;
+}
+
+
+void uv__async_stop(uv_loop_t* loop) {
+  struct uv__queue queue;
+  struct uv__queue* q;
+  uv_async_t* h;
+
+  if (loop->async_io_watcher.fd == -1)
+    return;
+
+  uv__queue_move(&loop->async_handles, &queue);
+  while (!uv__queue_empty(&queue)) {
+    q = uv__queue_head(&queue);
+    h = uv__queue_data(q, uv_async_t, queue);
+
+    uv__queue_remove(q);
+    uv__queue_insert_tail(&loop->async_handles, q);
+
+    uv__async_spin(h);
+  }
+
+  loop->async_io_watcher.fd = -1;
+}
+#else
 static void uv__async_send(uv_loop_t* loop) {
   const void* buf;
   ssize_t len;
@@ -272,6 +317,7 @@ void uv__async_stop(uv_loop_t* loop) {
   uv__close(loop->async_io_watcher.fd);
   loop->async_io_watcher.fd = -1;
 }
+#endif
 
 
 static void uv__cpu_relax(void) {

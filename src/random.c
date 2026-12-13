@@ -59,6 +59,8 @@ static int uv__random(void* buf, size_t buflen) {
       break;
   }
 # endif
+#elif defined(__wasi__)
+  rc = uv__random_getentropy(buf, buflen);
 #elif defined(_WIN32)
   uv__once_init();
   rc = uv__random_rtlgenrandom(buf, buflen);

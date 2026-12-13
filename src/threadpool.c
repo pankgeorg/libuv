@@ -33,7 +33,9 @@ static uv_once_t once = UV_ONCE_INIT;
 static uv_cond_t cond;
 static uv_mutex_t mutex;
 static unsigned int idle_threads;
+#if !defined(__wasi__)
 static unsigned int slow_io_work_running;
+#endif
 static unsigned int nthreads;
 static uv_thread_t* threads;
 static uv_thread_t default_threads[4];
@@ -42,15 +44,18 @@ static struct uv__queue wq;
 static struct uv__queue run_slow_work_message;
 static struct uv__queue slow_io_pending_wq;
 
+#if !defined(__wasi__)
 static unsigned int slow_work_thread_threshold(void) {
   return (nthreads + 1) / 2;
 }
+#endif
 
 static void uv__cancelled(struct uv__work* w) {
   abort();
 }
 
 
+#if !defined(__wasi__)
 /* To avoid deadlock with uv_cancel() it's crucial that the worker
  * never holds the global mutex and the loop-local mutex at the same time.
  */
@@ -137,6 +142,7 @@ static void worker(void* arg) {
     }
   }
 }
+#endif
 
 
 static void post(struct uv__queue* q, enum uv__work_kind kind) {
@@ -190,6 +196,53 @@ void uv__threadpool_cleanup(void) {
 }
 
 
+#if defined(__wasi__)
+/* No threads: work runs on the loop's thread, from uv__io_poll(), in the
+ * order it was submitted. uv_cancel() can cancel work until then. */
+static void init_once(void) {
+  nthreads = 0;
+  if (uv_cond_init(&cond))
+    abort();
+  if (uv_mutex_init(&mutex))
+    abort();
+  uv__queue_init(&wq);
+  uv__queue_init(&slow_io_pending_wq);
+  uv__queue_init(&run_slow_work_message);
+}
+
+
+int uv__work_run_queued(void) {
+  struct uv__work* w;
+  struct uv__queue* q;
+  int n;
+
+  uv_once(&once, init_once);
+  n = 0;
+  while (!uv__queue_empty(&wq)) {
+    q = uv__queue_head(&wq);
+    uv__queue_remove(q);
+    uv__queue_init(q);
+
+    if (q == &run_slow_work_message) {
+      if (uv__queue_empty(&slow_io_pending_wq))
+        continue;
+      q = uv__queue_head(&slow_io_pending_wq);
+      uv__queue_remove(q);
+      uv__queue_init(q);
+      if (!uv__queue_empty(&slow_io_pending_wq))
+        uv__queue_insert_tail(&wq, &run_slow_work_message);
+    }
+
+    w = uv__queue_data(q, struct uv__work, wq);
+    w->work(w);
+    w->work = NULL;
+    uv__queue_insert_tail(&w->loop->wq, &w->wq);
+    uv_async_send(&w->loop->wq_async);
+    n++;
+  }
+  return n;
+}
+#else
 static void init_once(void) {
   uv_thread_options_t config;
   unsigned int i;
@@ -239,6 +292,7 @@ static void init_once(void) {
 
   uv_sem_destroy(&sem);
 }
+#endif
 
 
 void uv__work_submit(uv_loop_t* loop,
@@ -370,10 +424,16 @@ int uv_cancel(uv_req_t* req) {
   switch (req->type) {
   case UV_WRITE:
     return uv__write_cancel((uv_write_t*) req);
+#if defined(__wasi__)
+  case UV_GETADDRINFO:
+  case UV_GETNAMEINFO:
+    return uv__wasi_cancel(req);
+#endif
   case UV_FS:
     loop =  ((uv_fs_t*) req)->loop;
     wreq = &((uv_fs_t*) req)->work_req;
     break;
+#if !defined(__wasi__)
   case UV_GETADDRINFO:
     loop =  ((uv_getaddrinfo_t*) req)->loop;
     wreq = &((uv_getaddrinfo_t*) req)->work_req;
@@ -382,6 +442,7 @@ int uv_cancel(uv_req_t* req) {
     loop = ((uv_getnameinfo_t*) req)->loop;
     wreq = &((uv_getnameinfo_t*) req)->work_req;
     break;
+#endif
   case UV_RANDOM:
     loop = ((uv_random_t*) req)->loop;
     wreq = &((uv_random_t*) req)->work_req;
