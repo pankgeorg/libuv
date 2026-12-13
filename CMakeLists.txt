@@ -248,6 +248,7 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "WASI")
        src/unix/udp.c
        src/unix/wasi.c
        src/unix/wasi-getaddrinfo.c
+       src/unix/wasi-posix.c
        src/unix/wasi-process.c
        src/unix/wasi-signal.c
        src/unix/wasi-syscalls.c
