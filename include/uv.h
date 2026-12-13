@@ -857,6 +857,9 @@ typedef enum {
 
 UV_EXTERN int uv_tty_init(uv_loop_t*, uv_tty_t*, uv_os_fd_t fd, int readable);
 UV_EXTERN int uv_tty_set_mode(uv_tty_t*, uv_tty_mode_t mode);
+#if defined(__wasi__)
+UV_EXTERN int uv_tty_get_mode(const uv_tty_t*);
+#endif
 UV_EXTERN int uv_tty_reset_mode(void);
 UV_EXTERN int uv_tty_get_winsize(uv_tty_t*, int* width, int* height);
 UV_EXTERN void uv_tty_set_vterm_state(uv_tty_vtermstate_t state);

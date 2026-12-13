@@ -54,6 +54,10 @@
 # include "os390-syscalls.h"
 #endif /* __MVS__ */
 
+#if defined(__wasi__)
+# include "wasi-syscalls.h"
+#endif /* __wasi__ */
+
 #if defined(__sun)
 # include <sys/port.h>
 # include <port.h>
@@ -226,9 +230,11 @@ struct uv__statx {
  * Libuv uses uv__nonblock_fcntl() directly sometimes so ensure that it
  * commutes with uv__nonblock().
  */
-#if defined(__linux__) && O_NDELAY != O_NONBLOCK
+#if defined(__linux__)
+#if O_NDELAY != O_NONBLOCK
 #undef uv__nonblock
 #define uv__nonblock uv__nonblock_fcntl
+#endif
 #endif
 
 /* core */

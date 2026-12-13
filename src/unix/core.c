@@ -40,8 +40,12 @@
 #include <limits.h> /* INT_MAX, PATH_MAX, IOV_MAX */
 #include <sys/uio.h> /* writev */
 #include <sys/resource.h> /* getrusage */
+#if defined(__wasi__)
+#include "wasi-host.h"
+#else
 #include <pwd.h>
 #include <grp.h>
+#endif
 #include <sys/utsname.h>
 #include <sys/time.h>
 #include <time.h> /* clock_gettime */
@@ -427,6 +431,10 @@ int uv_run(uv_loop_t* loop, uv_run_mode mode) {
 
     uv__metrics_inc_loop_count(loop);
 
+#if defined(__wasi__)
+    /* In these modes the caller may block, so the poller may suspend it. */
+    uv__wasi_may_suspend = mode != UV_RUN_NOWAIT;
+#endif
     uv__io_poll(loop, timeout);
 
     /* Process immediate callbacks (e.g. write_cb) a small fixed number of
@@ -983,7 +991,7 @@ int uv_getrusage(uv_rusage_t* rusage) {
   rusage->ru_stime.tv_sec = usage.ru_stime.tv_sec;
   rusage->ru_stime.tv_usec = usage.ru_stime.tv_usec;
 
-#if !defined(__MVS__) && !defined(__HAIKU__)
+#if !defined(__MVS__) && !defined(__HAIKU__) && !defined(__wasi__)
   rusage->ru_maxrss = usage.ru_maxrss;
   rusage->ru_ixrss = usage.ru_ixrss;
   rusage->ru_idrss = usage.ru_idrss;
@@ -1157,6 +1165,18 @@ int uv_os_tmpdir(char* buffer, size_t* size) {
   /* No temp environment variables defined */
   #if defined(__ANDROID__)
     buf = "/data/local/tmp";
+  #elif defined(__wasi__)
+    {
+      struct stat st;
+      buf = "/tmp";
+      if (stat(buf, &st) != 0 || !S_ISDIR(st.st_mode) ||
+          access(buf, W_OK | X_OK) != 0) {
+        if (stat(".", &st) != 0 || !S_ISDIR(st.st_mode) ||
+            access(".", W_OK | X_OK) != 0)
+          return UV_EACCES;
+        return uv_cwd(buffer, size);
+      }
+    }
   #else
     buf = "/tmp";
   #endif
@@ -1182,6 +1202,40 @@ return_buffer:
 }
 
 
+#if defined(__wasi__)
+static int uv__getpwuid_r(uv_passwd_t *pwd, uid_t uid) {
+  const char username[] = "wasi";
+  int home_size;
+  int r;
+  char* entry;
+
+  if (pwd == NULL)
+    return UV_EINVAL;
+  if (uid != UV_WASI_SYNTHETIC_ID)
+    return UV_ENOENT;
+
+  home_size = uv__wasi_host_io(UV__WASI_OP_HOME, NULL, 0, NULL, 0, 0);
+  if (home_size < 0)
+    return home_size;
+  entry = uv__malloc(sizeof(username) + home_size);
+  if (entry == NULL)
+    return UV_ENOMEM;
+  r = uv__wasi_host_io(UV__WASI_OP_HOME, NULL, 0,
+                       entry + sizeof(username), home_size, 0);
+  if (r != 0) {
+    uv__free(entry);
+    return r;
+  }
+
+  pwd->username = memcpy(entry, username, sizeof(username));
+  pwd->homedir = entry + sizeof(username);
+  pwd->uid = uid;
+  pwd->gid = UV_WASI_SYNTHETIC_ID;
+  pwd->shell = NULL;
+  pwd->gecos = NULL;
+  return 0;
+}
+#else
 static int uv__getpwuid_r(uv_passwd_t *pwd, uid_t uid) {
   struct passwd pw;
   struct passwd* result;
@@ -1277,10 +1331,29 @@ static int uv__getpwuid_r(uv_passwd_t *pwd, uid_t uid) {
 
   return 0;
 }
+#endif
 
 
 int uv_os_get_group(uv_group_t* grp, uv_uid_t gid) {
-#if defined(__ANDROID__) && __ANDROID_API__ < 24
+#if defined(__wasi__)
+  const char name[] = "wasi";
+  char** members;
+
+  if (grp == NULL)
+    return UV_EINVAL;
+  if (gid != UV_WASI_SYNTHETIC_ID)
+    return UV_ENOENT;
+
+  members = uv__malloc(2 * sizeof(*members) + 2 * sizeof(name));
+  if (members == NULL)
+    return UV_ENOMEM;
+  members[0] = memcpy(members + 2, name, sizeof(name));
+  members[1] = NULL;
+  grp->groupname = memcpy(members[0] + sizeof(name), name, sizeof(name));
+  grp->gid = gid;
+  grp->members = members;
+  return 0;
+#elif defined(__ANDROID__) && __ANDROID_API__ < 24
   /* This function getgrgid_r() was added in Android N (level 24) */
   return UV_ENOSYS;
 #else
@@ -1531,6 +1604,36 @@ int uv_cpumask_size(void) {
 #endif
 }
 
+#if defined(__wasi__)
+/* WASI has no process or thread scheduling priorities. */
+int uv_os_getpriority(uv_pid_t pid, int* priority) {
+  if (priority == NULL)
+    return UV_EINVAL;
+  return UV_ENOSYS;
+}
+
+
+int uv_os_setpriority(uv_pid_t pid, int priority) {
+  if (priority < UV_PRIORITY_HIGHEST || priority > UV_PRIORITY_LOW)
+    return UV_EINVAL;
+  return UV_ENOSYS;
+}
+
+
+int uv_thread_getpriority(uv_thread_t tid, int* priority) {
+  if (priority == NULL)
+    return UV_EINVAL;
+  return UV_ENOSYS;
+}
+
+
+int uv_thread_setpriority(uv_thread_t tid, int priority) {
+  if (priority < UV_THREAD_PRIORITY_LOWEST || priority > UV_THREAD_PRIORITY_HIGHEST)
+    return UV_EINVAL;
+  return UV_ENOSYS;
+}
+
+#else
 int uv_os_getpriority(uv_pid_t pid, int* priority) {
   int r;
 
@@ -1682,6 +1785,7 @@ int uv_thread_setpriority(uv_thread_t tid, int priority) {
 
   return 0;
 }
+#endif
 
 int uv_os_uname(uv_utsname_t* buffer) {
   struct utsname buf;

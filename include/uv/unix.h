@@ -31,17 +31,23 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
+#if defined(__wasi__)
+# include "uv/wasi.h"
+#else
 #include <netdb.h>  /* MAXHOSTNAMELEN on Solaris */
 
 #include <termios.h>
 #include <pwd.h>
+#endif
 
 #if !defined(__MVS__)
 #include <semaphore.h>
 #include <sys/param.h> /* MAXHOSTNAMELEN on Linux and the BSDs */
 #endif
 #include <pthread.h>
+#if !defined(__wasi__) || defined(_WASI_EMULATED_SIGNAL)
 #include <signal.h>
+#endif
 
 #include "uv/threadpool.h"
 
@@ -375,9 +381,14 @@ struct uv__req_write_extra_s {
 #define UV_WORK_PRIVATE_FIELDS                                                \
   struct uv__work work_req;
 
+#if defined(__wasi__)
+#define UV_TTY_PRIVATE_FIELDS                                                 \
+  int mode;
+#else
 #define UV_TTY_PRIVATE_FIELDS                                                 \
   struct termios orig_termios;                                                \
   int mode;
+#endif
 
 #define UV_SIGNAL_PRIVATE_FIELDS                                              \
   /* RB_ENTRY(uv_signal_s) tree_entry; */                                     \

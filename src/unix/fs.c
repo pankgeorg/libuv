@@ -140,7 +140,8 @@ static void uv__prepare_setattrlist_args(uv_fs_t* req,
       defined(__MVS__)    || \
       defined(__NetBSD__) || \
       defined(__HAIKU__)  || \
-      defined(__QNX__)
+      defined(__QNX__)    || \
+      defined(__wasi__)
 # include <sys/statvfs.h>
 #else
 # include <sys/statfs.h>
@@ -300,7 +301,8 @@ static ssize_t uv__fs_futime(uv_fs_t* req) {
 #if defined(__linux__)                                                        \
     || defined(_AIX71)                                                        \
     || defined(__HAIKU__)                                                     \
-    || defined(__GNU__)
+    || defined(__GNU__)                                                       \
+    || defined(__wasi__)
   struct timespec ts[2];
   ts[0] = uv__fs_to_timespec(req->atime);
   ts[1] = uv__fs_to_timespec(req->mtime);
@@ -353,7 +355,7 @@ static void uv__mkostemp_initonce(void) {
   /* z/os doesn't have RTLD_DEFAULT but that's okay
    * because it doesn't have mkostemp(O_CLOEXEC) either.
    */
-#ifdef RTLD_DEFAULT
+#if defined(RTLD_DEFAULT) && !defined(__wasi__)
   uv__mkostemp = (int (*)(char*, int)) dlsym(RTLD_DEFAULT, "mkostemp");
 
   /* We don't care about errors, but we do want to clean them up.
@@ -642,7 +644,8 @@ static int uv__fs_statfs(uv_fs_t* req) {
     defined(__MVS__)    || \
     defined(__NetBSD__) || \
     defined(__HAIKU__)  || \
-    defined(__QNX__)
+    defined(__QNX__)    || \
+    defined(__wasi__)
   struct statvfs buf;
 
   if (0 != statvfs(req->path, &buf))
@@ -1089,7 +1092,8 @@ static ssize_t uv__fs_utime(uv_fs_t* req) {
 #if defined(__linux__)                                                         \
     || defined(_AIX71)                                                         \
     || defined(__sun)                                                          \
-    || defined(__HAIKU__)
+    || defined(__HAIKU__)                                                      \
+    || defined(__wasi__)
   struct timespec ts[2];
   ts[0] = uv__fs_to_timespec(req->atime);
   ts[1] = uv__fs_to_timespec(req->mtime);
@@ -1137,7 +1141,8 @@ static ssize_t uv__fs_lutime(uv_fs_t* req) {
     defined(__sun)                ||                                           \
     defined(__HAIKU__)            ||                                           \
     defined(__GNU__)              ||                                           \
-    defined(__OpenBSD__)
+    defined(__OpenBSD__)          ||                                           \
+    defined(__wasi__)
   struct timespec ts[2];
   ts[0] = uv__fs_to_timespec(req->atime);
   ts[1] = uv__fs_to_timespec(req->mtime);
@@ -1657,7 +1662,12 @@ static void uv__fs_work(struct uv__work* w) {
     X(CLOSEDIR, uv__fs_closedir(req));
     X(READLINK, uv__fs_readlink(req));
     X(REALPATH, uv__fs_realpath(req));
+#if defined(__wasi__)
+    X(RENAME, req->path[0] == '\0' || req->new_path[0] == '\0'
+              ? (errno = ENOENT, -1) : rename(req->path, req->new_path));
+#else
     X(RENAME, rename(req->path, req->new_path));
+#endif
     X(RMDIR, rmdir(req->path));
     X(SENDFILE, uv__fs_sendfile(req));
     X(STAT, uv__fs_stat(req->path, &req->statbuf));

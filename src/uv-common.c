@@ -32,6 +32,9 @@
 
 #if defined(_WIN32)
 # include <malloc.h> /* malloc */
+#elif defined(__wasi__)
+# include <sys/un.h> /* AF_UNIX, sockaddr_un */
+# include "unix/wasi-syscalls.h"
 #else
 # include <net/if.h> /* if_nametoindex */
 # include <sys/un.h> /* AF_UNIX, sockaddr_un */

@@ -66,6 +66,7 @@
  * is between 28 and 133 KB when compiling against glibc, depending
  * on the architecture.
  */
+#if !defined(__wasi__)
 static size_t uv__min_stack_size(void) {
   static const size_t min = 8192;
 
@@ -76,6 +77,7 @@ static size_t uv__min_stack_size(void) {
 
   return min;
 }
+#endif
 
 
 /* On Linux, threads created by musl have a much smaller stack than threads
@@ -126,6 +128,15 @@ int uv_thread_create(uv_thread_t *tid, void (*entry)(void *arg), void *arg) {
   return uv_thread_create_ex(tid, &params, entry, arg);
 }
 
+#if defined(__wasi__)
+/* One thread: WASI preview1 has no way to start another. */
+int uv_thread_create_ex(uv_thread_t* tid,
+                        const uv_thread_options_t* params,
+                        void (*entry)(void *arg),
+                        void *arg) {
+  return UV_ENOSYS;
+}
+#else
 int uv_thread_create_ex(uv_thread_t* tid,
                         const uv_thread_options_t* params,
                         void (*entry)(void *arg),
@@ -176,6 +187,7 @@ int uv_thread_create_ex(uv_thread_t* tid,
 
   return UV__ERR(err);
 }
+#endif
 
 #if UV__CPU_AFFINITY_SUPPORTED
 
@@ -281,7 +293,11 @@ int uv_thread_getcpu(void) {
 
 
 int uv_thread_detach(uv_thread_t* tid) {
+#if defined(__wasi__)
+  return UV_ENOSYS;
+#else
   return UV__ERR(pthread_detach(*tid));
+#endif
 }
 
 
@@ -291,7 +307,11 @@ uv_thread_t uv_thread_self(void) {
 
 
 int uv_thread_join(uv_thread_t *tid) {
+#if defined(__wasi__)
+  return UV_ENOSYS;
+#else
   return UV__ERR(pthread_join(*tid, NULL));
+#endif
 }
 
 
@@ -523,7 +543,7 @@ static void glibc_version_check(void) {
       atoi(version + 2) < 21;
 }
 
-#elif defined(__MVS__)
+#elif defined(__MVS__) || defined(__wasi__)
 
 #define platform_needs_custom_semaphore 1
 
@@ -621,6 +641,14 @@ static int uv__custom_sem_trywait(uv_sem_t* sem_) {
   return 0;
 }
 
+#if defined(__wasi__)
+/* Not all WASI libcs have POSIX semaphores; the custom ones are used. */
+#define uv__sem_init(sem, value) UV_ENOSYS
+#define uv__sem_destroy(sem) abort()
+#define uv__sem_post(sem) abort()
+#define uv__sem_wait(sem) abort()
+#define uv__sem_trywait(sem) UV_ENOSYS
+#else
 static int uv__sem_init(uv_sem_t* sem, unsigned int value) {
   if (sem_init(sem, 0, value))
     return UV__ERR(errno);
@@ -667,6 +695,7 @@ static int uv__sem_trywait(uv_sem_t* sem) {
 
   return 0;
 }
+#endif
 
 int uv_sem_init(uv_sem_t* sem, unsigned int value) {
 #if defined(__GLIBC__) && !defined(__UCLIBC__)

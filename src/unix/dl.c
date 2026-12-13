@@ -29,6 +29,21 @@
 
 static int uv__dlerror(uv_lib_t* lib);
 
+#if defined(__wasi__)
+/* A WASI preview1 program is one statically linked module: there is nothing
+ * to load. The message is the one musl's static C library gives. */
+static void* uv__wasi_dlopen(const char* filename, int flags) { return NULL; }
+static int uv__wasi_dlclose(void* handle) { return 0; }
+static void* uv__wasi_dlsym(void* handle, const char* name) { return NULL; }
+static const char* uv__wasi_dlerror(void) {
+  return "Dynamic loading not supported";
+}
+# define dlopen uv__wasi_dlopen
+# define dlclose uv__wasi_dlclose
+# define dlsym uv__wasi_dlsym
+# define dlerror uv__wasi_dlerror
+#endif
+
 
 int uv_dlopen(const char* filename, uv_lib_t* lib) {
   dlerror(); /* Reset error status. */
